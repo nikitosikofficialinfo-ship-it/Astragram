@@ -1,0 +1,70 @@
+name: Build Astragram (Official DrKLO/Telegram)
+
+on:
+  workflow_dispatch:
+    inputs:
+      telegram_commit:
+        description: "Exact commit SHA of github.com/DrKLO/Telegram"
+        required: true
+        default: "4a0740dc2a41e53bbb563eee9dafdcf3999bb8d7"
+        type: string
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+
+    steps:
+      - name: Free disk space on runner
+        run: |
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/share/boost || true
+          df -h
+
+      - name: Checkout Astragram repo
+        uses: actions/checkout@v4
+        with:
+          path: overlay
+
+      - name: Clone official DrKLO/Telegram at pinned commit
+        run: |
+          COMMIT=$(echo "${{ inputs.telegram_commit }}" | tr -d '[:space:]')
+          git init telegram
+          cd telegram
+          git remote add origin https://github.com/DrKLO/Telegram.git
+          git fetch --depth 1 origin "$COMMIT"
+          git checkout FETCH_HEAD
+          git submodule update --init --recursive --depth 1
+          echo "Checked out: $(git rev-parse HEAD)"
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Setup Gradle Cache
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Install Android SDK 36, Build-Tools 36.0.0, NDK 27.2.12479018 & CMake
+        uses: android-actions/setup-android@v3
+        with:
+          packages: "platforms;android-36 build-tools;36.0.0 ndk;27.2.12479018 cmake;3.22.1"
+
+      - name: Install Pillow for icon generation
+        run: python3 -m pip install --quiet pillow
+
+      - name: Apply Astragram patches and Java modules
+        env:
+          TG_API_ID: ${{ secrets.TG_API_ID }}
+          TG_API_HASH: ${{ secrets.TG_API_HASH }}
+        run: python3 overlay/scripts/apply_astragram_all_in_one.py telegram overlay
+
+      - name: Build arm64-v8a Release APK
+        working-directory: telegram
+        run: ./gradlew :TMessagesProj_App:assembleAfatRelease --no-daemon --stacktrace
+
+      - name: Upload Astragram APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: astragram-apk
+          path: telegram/TMessagesProj_App/build/outputs/apk/afat/release/*.apk 
